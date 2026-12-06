@@ -455,7 +455,10 @@ CREATE TABLE payments (
   id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   checkout_id       BIGINT UNSIGNED NOT NULL,
   payment_method_id BIGINT UNSIGNED NOT NULL,
-  gateway_ref       VARCHAR(80) NULL,
+  gateway_ref       VARCHAR(80) NULL,                         -- order_id di Midtrans (mode simulasi: SBX-...)
+  snap_token        VARCHAR(100) NULL,                        -- token pop-up Snap Midtrans
+  payment_type      VARCHAR(30) NULL,                         -- metode asli dari gateway, contoh bank_transfer, qris
+  gateway_status    VARCHAR(20) NULL,                         -- transaction_status terakhir dari gateway
   va_number         VARCHAR(30) NULL,
   amount            BIGINT UNSIGNED NOT NULL,
   status            ENUM('pending','paid','failed','expired','refunded') NOT NULL DEFAULT 'pending',
@@ -467,6 +470,7 @@ CREATE TABLE payments (
   PRIMARY KEY (id),
   KEY idx_payments_checkout (checkout_id),
   KEY idx_payments_status (status, expires_at),
+  KEY idx_payments_gateway_ref (gateway_ref),
   CONSTRAINT fk_payments_checkout FOREIGN KEY (checkout_id) REFERENCES checkouts (id)
     ON DELETE RESTRICT ON UPDATE CASCADE,
   CONSTRAINT fk_payments_method FOREIGN KEY (payment_method_id) REFERENCES payment_methods (id)

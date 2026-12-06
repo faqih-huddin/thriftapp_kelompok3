@@ -7,6 +7,7 @@ if (session_status() !== PHP_SESSION_ACTIVE) {
 date_default_timezone_set('Asia/Makassar');
 
 $config = require __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/payment.php';
 $pdo = null;
 $dbError = null;
 try {
@@ -19,6 +20,10 @@ try {
     $pdo->exec("SET time_zone = '+08:00'");
 } catch (Throwable $e) {
     $dbError = $e->getMessage();
+}
+if ($pdo) {
+    // Menyamakan database lama dengan kode terbaru (kolom pembayaran gateway). Kegagalan tidak menghentikan aplikasi.
+    try { payment_ensure_schema($pdo); } catch (Throwable $e) { error_log('ThriftApp payments schema: ' . $e->getMessage()); }
 }
 
 function db(): PDO {

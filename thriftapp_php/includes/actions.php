@@ -132,8 +132,12 @@ function handle_post_action(): void {
                     $pdo->prepare("INSERT INTO checkouts (buyer_id,address_id,items_total,shipping_total,service_fee,grand_total,status,payment_expires_at) VALUES (?,?,?,?,?,?,'awaiting_payment',?)")->execute([(int)$u['id'],$addressId,$itemsTotal,$shipPerShop,$fee,$grand,$expire]);
                     $checkoutId=(int)$pdo->lastInsertId();
                     $methodId=post_int('payment_method_id',1); $mq=$pdo->prepare('SELECT id FROM payment_methods WHERE id=? AND is_active=1'); $mq->execute([$methodId]); if (!$mq->fetch()) $methodId=1;
-                    $va='88'.str_pad((string)random_int(100000000000,999999999999),14,'0',STR_PAD_LEFT);
-                    $pdo->prepare("INSERT INTO payments (checkout_id,payment_method_id,gateway_ref,va_number,amount,status,is_sandbox,expires_at) VALUES (?,?,?, ?,?,'pending',1,?)")->execute([$checkoutId,$methodId,'SBX-'.$checkoutId.'-'.random_int(1000,9999),$va,$grand,$expire]);
+                    // Midtrans: referensi dan token diisi dari respons gateway setelah commit. Simulasi: VA palsu seperti sebelumnya.
+                    $useGateway = payment_mode()==='midtrans';
+                    $va = $useGateway ? null : '88'.str_pad((string)random_int(100000000000,999999999999),14,'0',STR_PAD_LEFT);
+                    $gatewayRef = $useGateway ? null : 'SBX-'.$checkoutId.'-'.random_int(1000,9999);
+                    $isSandbox = ($useGateway && payment_config()['is_production']) ? 0 : 1;
+                    $pdo->prepare("INSERT INTO payments (checkout_id,payment_method_id,gateway_ref,va_number,amount,status,is_sandbox,expires_at) VALUES (?,?,?, ?,?,'pending',?,?)")->execute([$checkoutId,$methodId,$gatewayRef,$va,$grand,$isSandbox,$expire]);
                     $orderSeq=0;
                     foreach ($byShop as $shopId=>$shopItems) {
                         $shopTotal=0; $shopWeight=0; foreach ($shopItems as $it) { $shopTotal+=(int)$it['price']; $shopWeight+=(int)$it['weight_gram']; }
@@ -153,30 +157,42 @@ function handle_post_action(): void {
                         $orderSeq++;
                     }
                     $pdo->prepare('DELETE FROM cart_items WHERE user_id=?')->execute([(int)$u['id']]);
-                    $pdo->commit(); flash('Checkout dibuat. Selesaikan pembayaran sandbox dalam 30 menit.','ok'); redirect('payment',['id'=>$checkoutId]);
+                    $pdo->commit();
+                    if ($useGateway) {
+                        // Dipanggil setelah commit supaya transaksi database tidak menunggu respons jaringan.
+                        try { payment_create_gateway_transaction($checkoutId); flash('Checkout dibuat. Selesaikan pembayaran dalam 30 menit.','ok'); }
+                        catch (Throwable $e) { error_log('ThriftApp Midtrans: '.$e->getMessage()); flash('Checkout dibuat, tetapi pembayaran Midtrans belum siap. Klik "Coba lagi" di halaman pembayaran.','bad'); }
+                    } else { flash('Checkout dibuat. Selesaikan pembayaran sandbox dalam 30 menit.','ok'); }
+                    redirect('payment',['id'=>$checkoutId]);
                 } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
             }
             case 'pay_sandbox': {
                 $u=need_user_for_action(); $checkoutId=post_int('checkout_id');
+                // Saat Midtrans aktif, tombol simulasi ditolak. Kalau tidak, pembeli bisa melunasi pesanan tanpa membayar.
+                if (payment_mode()==='midtrans') throw new RuntimeException('Pembayaran simulasi dinonaktifkan. Gunakan pembayaran Midtrans.');
                 $q=$pdo->prepare('SELECT * FROM checkouts WHERE id=? AND buyer_id=?'); $q->execute([$checkoutId,(int)$u['id']]); $co=$q->fetch();
                 if (!$co) throw new RuntimeException('Checkout tidak ditemukan.');
                 if ($co['status']==='paid') { flash('Pembayaran ini sudah tercatat.','ok'); redirect('success',['id'=>$checkoutId]); }
                 if ($co['status']!=='awaiting_payment' || strtotime($co['payment_expires_at'])<time()) throw new RuntimeException('Batas pembayaran habis. Silakan checkout ulang.');
-                $pdo->beginTransaction();
-                try {
-                    $pdo->prepare("UPDATE payments SET status='paid',paid_at=NOW() WHERE checkout_id=? AND status='pending'")->execute([$checkoutId]);
-                    $pdo->prepare("UPDATE checkouts SET status='paid' WHERE id=?")->execute([$checkoutId]);
-                    $q=$pdo->prepare("SELECT * FROM orders WHERE checkout_id=? AND status='awaiting_payment'"); $q->execute([$checkoutId]); $orders=$q->fetchAll();
-                    foreach ($orders as $o) {
-                        $pdo->prepare("UPDATE orders SET status='paid',paid_at=NOW(),ship_deadline_at=DATE_ADD(NOW(),INTERVAL 48 HOUR),processing_at=NOW() WHERE id=?")->execute([(int)$o['id']]);
-                        $pdo->prepare("UPDATE products p JOIN order_items oi ON oi.product_id=p.id SET p.status='sold',p.sold_at=NOW(),p.reserved_until=NULL WHERE oi.order_id=?")->execute([(int)$o['id']]);
-                        $pdo->prepare("INSERT INTO wallet_transactions (shop_id,order_id,type,bucket,amount,note) VALUES (?,?,'hold','held',?,?)")->execute([(int)$o['shop_id'],(int)$o['id'],(int)$o['items_total'],'Dana pesanan '.$o['order_number'].' ditahan platform']);
-                        if ((int)$o['commission']>0) $pdo->prepare("INSERT INTO wallet_transactions (shop_id,order_id,type,bucket,amount,note) VALUES (?,?,'commission','held',?,?)")->execute([(int)$o['shop_id'],(int)$o['id'],-(int)$o['commission'],'Komisi platform 5% '.$o['order_number']]);
-                        add_status_log((int)$o['id'],'paid','Pembayaran diterima. Dana ditahan platform.',null);
-                        notify_user((int)$pdo->query('SELECT user_id FROM shops WHERE id='.(int)$o['shop_id'])->fetchColumn(),'order_paid','Pesanan baru dibayar','Pesanan '.$o['order_number'].' sudah dibayar. Kirim dalam 2x24 jam.','order',(int)$o['id']);
-                    }
-                    $pdo->commit(); flash('Pembayaran sandbox berhasil. Dana ditahan sampai pesanan selesai.','ok'); redirect('success',['id'=>$checkoutId]);
-                } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+                checkout_mark_paid($checkoutId);
+                flash('Pembayaran sandbox berhasil. Dana ditahan sampai pesanan selesai.','ok'); redirect('success',['id'=>$checkoutId]);
+            }
+            case 'check_payment': {
+                // Status lunas diambil dari API Midtrans (server ke server), bukan dari hasil pop-up di browser.
+                $u=need_user_for_action(); $checkoutId=post_int('checkout_id');
+                if (payment_mode()!=='midtrans') throw new RuntimeException('Cek status hanya untuk pembayaran Midtrans.');
+                $q=$pdo->prepare('SELECT id FROM checkouts WHERE id=? AND buyer_id=?'); $q->execute([$checkoutId,(int)$u['id']]);
+                if (!$q->fetch()) throw new RuntimeException('Checkout tidak ditemukan.');
+                $res=payment_sync_status($checkoutId); $paid=in_array($res['state'],['paid','already_paid'],true);
+                flash($res['message'],$paid?'ok':'info'); redirect($paid?'success':'payment',['id'=>$checkoutId]);
+            }
+            case 'payment_retry': {
+                $u=need_user_for_action(); $checkoutId=post_int('checkout_id');
+                if (payment_mode()!=='midtrans') throw new RuntimeException('Aksi ini hanya untuk pembayaran Midtrans.');
+                $q=$pdo->prepare('SELECT id FROM checkouts WHERE id=? AND buyer_id=?'); $q->execute([$checkoutId,(int)$u['id']]);
+                if (!$q->fetch()) throw new RuntimeException('Checkout tidak ditemukan.');
+                payment_create_gateway_transaction($checkoutId);
+                flash('Pembayaran Midtrans siap. Klik "Bayar sekarang".','ok'); redirect('payment',['id'=>$checkoutId]);
             }
             case 'cancel_order': {
                 $u=need_user_for_action(); $id=post_int('order_id'); $o=own_order($id,(int)$u['id'],'buyer');
@@ -200,7 +216,9 @@ function handle_post_action(): void {
                     $pdo->prepare("UPDATE products p JOIN order_items oi ON oi.product_id=p.id SET p.status='active',p.sold_at=NULL WHERE oi.order_id=?")->execute([$id]);
                     add_status_log($id,'cancelled','Pesanan dibatalkan; refund sandbox diproses.',(int)$u['id']);
                 }
-                $pdo->commit(); flash('Pesanan dibatalkan. Jika sudah dibayar, refund sandbox tercatat.','ok'); redirect('orders');
+                $pdo->commit();
+                if ($o['status']==='awaiting_payment' && payment_mode()==='midtrans') payment_cancel_gateway((int)$o['checkout_id']);
+                flash('Pesanan dibatalkan. Jika sudah dibayar, refund sandbox tercatat.','ok'); redirect('orders');
             }
             case 'mark_delivered': {
                 $u=need_user_for_action(); $id=post_int('order_id'); $o=own_order($id,(int)$u['id'],'buyer');

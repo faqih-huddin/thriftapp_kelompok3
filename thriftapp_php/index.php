@@ -9,8 +9,9 @@ if (!$pdo) {
 }
 
 try { run_automatic_tasks(); } catch (Throwable $e) { error_log('ThriftApp scheduled workflow: '.$e->getMessage()); }
+// actions.php dimuat untuk semua permintaan: own_order() di dalamnya juga dipakai halaman detail pesanan dan komplain (GET).
+require __DIR__ . '/includes/actions.php';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    require __DIR__ . '/includes/actions.php';
     handle_post_action();
 }
 

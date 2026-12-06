@@ -142,18 +142,69 @@ function render_checkout(): void {
     <main class="page"><div class="page-head"><div><div class="crumbs"><a href="<?=h(route_url('cart'))?>">Keranjang</a><span>/</span><b>Checkout</b></div><h1 class="h1">CHECKOUT</h1><p class="lead">Periksa alamat dan ringkasan sebelum pembayaran dimulai.</p></div></div>
       <?php if(!$items): ?><div class="banner-empty">Tidak ada barang aktif untuk checkout. Kembali ke katalog atau keranjang.</div><a class="btn" style="margin-top:14px" href="<?=h(route_url('cart'))?>">Kembali ke keranjang</a><?php elseif(!$addresses): ?><div class="notice notice--warn"><div>Tambahkan alamat pengiriman terlebih dahulu dari halaman akun.</div></div><a class="btn" style="margin-top:14px" href="<?=h(route_url('account'))?>">Tambah alamat</a><?php else: ?>
       <form method="post" class="two"><?=csrf_field()?><input type="hidden" name="action" value="checkout_create"><input type="hidden" name="back_route" value="checkout"><section><div class="panel"><div class="panel__h"><h3>Alamat pengiriman</h3><a class="small footer-link" href="<?=h(route_url('account'))?>">Kelola alamat</a></div><div class="panel__b stack-form"><?php foreach($addresses as $a): ?><label class="seller" style="align-items:flex-start;cursor:pointer"><input type="radio" name="address_id" value="<?=$a['id']?>" <?=$a['is_default']?'checked':''?> required><div><b><?=h($a['label'])?> <?=$a['is_default']?'· Alamat utama':''?></b><p><?=h($a['recipient_name'])?> · <?=h($a['phone'])?></p><p class="small muted"><?=h($a['street'])?>, <?=h($a['city'])?>, <?=h($a['province'])?> <?=h($a['postal_code'])?></p></div></label><?php endforeach; ?></div></div>
-      <div class="panel" style="margin-top:18px"><div class="panel__h"><h3>Kurir dan pembayaran</h3></div><div class="panel__b form form--2"><label class="fld">Kurir untuk setiap toko<select name="courier_id"><?php foreach($couriers as $c): ?><option value="<?=$c['id']?>"><?=h($c['name'])?></option><?php endforeach; ?></select><small class="muted">Tarif demo Rp18.000 per toko.</small></label><label class="fld">Metode pembayaran<select name="payment_method_id"><?php foreach($methods as $m): ?><option value="<?=$m['id']?>"><?=h($m['name'])?></option><?php endforeach; ?></select><small class="muted">Pembayaran masih berupa simulasi sandbox.</small></label></div></div>
+      <div class="panel" style="margin-top:18px"><div class="panel__h"><h3>Kurir dan pembayaran</h3></div><div class="panel__b form form--2"><label class="fld">Kurir untuk setiap toko<select name="courier_id"><?php foreach($couriers as $c): ?><option value="<?=$c['id']?>"><?=h($c['name'])?></option><?php endforeach; ?></select><small class="muted">Tarif demo Rp18.000 per toko.</small></label><?php if (payment_mode()==='midtrans'): ?><label class="fld">Metode pembayaran<input type="text" value="Dipilih di jendela Midtrans" disabled><input type="hidden" name="payment_method_id" value="1"><small class="muted">Virtual account, QRIS, e-wallet, atau kartu tampil di jendela pembayaran Midtrans (sandbox).</small></label><?php else: ?><label class="fld">Metode pembayaran<select name="payment_method_id"><?php foreach($methods as $m): ?><option value="<?=$m['id']?>"><?=h($m['name'])?></option><?php endforeach; ?></select><small class="muted">Pembayaran masih berupa simulasi sandbox.</small></label><?php endif; ?></div></div>
       <div class="panel" style="margin-top:18px"><div class="panel__h"><h3>Barang yang dibeli</h3></div><div class="panel__b"><?php foreach($items as $p): ?><div class="product-row"><img src="<?=h(product_card_image($p))?>" alt="<?=h($p['title'])?>"><div><b><?=h($p['title'])?></b><p class="small muted"><?=h($p['shop_name'])?> · ukuran <?=h($p['size_label'])?></p></div><b><?=money($p['price'])?></b></div><?php endforeach; ?></div></div></section>
       <aside class="panel"><div class="panel__h"><h3>Ringkasan pembayaran</h3></div><div class="panel__b"><div class="sum"><span>Subtotal barang</span><b><?=money($itemsTotal)?></b></div><div class="sum"><span>Ongkir (<?=$shopCount?> toko)</span><b><?=money($shipping)?></b></div><div class="sum"><span>Biaya layanan</span><b><?=money($fee)?></b></div><div class="sum sum--total"><span>Total bayar</span><b><?=money($itemsTotal+$shipping+$fee)?></b></div><div class="notice notice--sky" style="margin:14px 0"><div>Setelah checkout, barang ditahan selama 30 menit. Pembayaran yang berhasil akan masuk ke status dana ditahan.</div></div><button class="btn btn--block" type="submit">Buat pesanan & lanjut bayar</button><a class="btn btn--ghost btn--block" style="margin-top:8px" href="<?=h(route_url('cart'))?>">Kembali</a></div></aside></form><?php endif; ?>
     </main><?php customer_end();
 }
 
 function render_payment(): void {
-    $u=require_login(); $id=max(1,(int)($_GET['id']??0)); $q=db()->prepare('SELECT c.*,p.id AS payment_id,p.status AS payment_status,p.va_number,p.gateway_ref,p.expires_at,m.name AS method_name FROM checkouts c JOIN payments p ON p.checkout_id=c.id JOIN payment_methods m ON m.id=p.payment_method_id WHERE c.id=? AND c.buyer_id=?'); $q->execute([$id,(int)$u['id']]); $co=$q->fetch();
+    $u=require_login(); $id=max(1,(int)($_GET['id']??0));
+    $q=db()->prepare('SELECT c.*,p.id AS payment_id,p.status AS payment_status,p.va_number,p.gateway_ref,p.snap_token,p.payment_type,p.gateway_status,p.expires_at,m.name AS method_name FROM checkouts c JOIN payments p ON p.checkout_id=c.id JOIN payment_methods m ON m.id=p.payment_method_id WHERE c.id=? AND c.buyer_id=?');
+    $q->execute([$id,(int)$u['id']]); $co=$q->fetch();
     customer_start('Pembayaran'); if(!$co){echo '<main class="page"><div class="banner-empty">Checkout tidak ditemukan.</div></main>';customer_end();return;}
-    $oq=db()->prepare('SELECT * FROM orders WHERE checkout_id=? ORDER BY id');$oq->execute([$id]);$orders=$oq->fetchAll(); ?>
-    <main class="page"><div class="crumbs"><a href="<?=h(route_url('checkout'))?>">Checkout</a><span>/</span><b>Pembayaran</b></div><h1 class="h1">BAYAR</h1><p class="lead">Nomor checkout #<?=h($co['id'])?> · Batas bayar <?=h(dt($co['payment_expires_at']))?></p><div class="two" style="margin-top:24px"><section class="panel"><div class="panel__h"><h3>Instruksi pembayaran sandbox</h3><?=pill($co['status'])?></div><div class="panel__b"><p>Metode: <b><?=h($co['method_name'])?></b></p><div class="notice notice--sky" style="margin:14px 0"><div><small>Nomor pembayaran virtual demo</small><h2 class="h2" style="margin:8px 0"><?=h($co['va_number'])?></h2><p class="small muted">Referensi: <?=h($co['gateway_ref'])?></p></div></div><div class="sum sum--total"><span>Total pembayaran</span><b><?=money($co['grand_total'])?></b></div><p class="small muted" style="margin:12px 0">Ini simulasi pembayaran; tidak ada transaksi uang sungguhan. Tekan tombol di bawah untuk menandai pembayaran berhasil.</p><?php if($co['status']==='awaiting_payment' && strtotime($co['payment_expires_at'])>=time()): ?><form method="post"><?=csrf_field()?><input type="hidden" name="action" value="pay_sandbox"><input type="hidden" name="checkout_id" value="<?=$id?>"><input type="hidden" name="back_route" value="payment"><button class="btn btn--block" type="submit">Saya sudah bayar (simulasi)</button></form><?php elseif($co['status']==='paid'): ?><a class="btn btn--block" href="<?=h(route_url('success',['id'=>$id]))?>">Lihat pesanan</a><?php else: ?><div class="notice notice--warn">Batas waktu pembayaran telah berakhir. Silakan checkout ulang.</div><a class="btn" href="<?=h(route_url('cart'))?>">Kembali ke keranjang</a><?php endif; ?></div></section><aside class="panel"><div class="panel__h"><h3>Pesanan per toko</h3></div><div class="panel__b"><?php foreach($orders as $o): ?><div class="section-line" style="padding-top:0"><b><?=h($o['order_number'])?></b><div class="small muted"><?=h($o['courier_name'])?></div><div class="row between" style="margin-top:6px"><span><?=pill($o['status'])?></span><b><?=money($o['total'])?></b></div></div><?php endforeach; ?></div></aside></div></main><?php customer_end();
+    $oq=db()->prepare('SELECT * FROM orders WHERE checkout_id=? ORDER BY id');$oq->execute([$id]);$orders=$oq->fetchAll();
+    $gateway=payment_mode()==='midtrans';
+    $open=$co['status']==='awaiting_payment' && strtotime($co['payment_expires_at'])>=time();
+    $snapReady=$gateway && $open && !empty($co['snap_token']); ?>
+    <main class="page"><div class="crumbs"><a href="<?=h(route_url('checkout'))?>">Checkout</a><span>/</span><b>Pembayaran</b></div><h1 class="h1">BAYAR</h1><p class="lead">Nomor checkout #<?=h($co['id'])?> · Batas bayar <?=h(dt($co['payment_expires_at']))?></p><div class="two" style="margin-top:24px"><section class="panel">
+    <?php if ($gateway): ?>
+      <div class="panel__h"><h3>Pembayaran Midtrans</h3><?=pill($co['status'])?></div>
+      <div class="panel__b">
+        <div class="sum sum--total"><span>Total pembayaran</span><b><?=money($co['grand_total'])?></b></div>
+        <?php if (!empty($co['gateway_ref'])): ?><p class="small muted" style="margin-top:8px">Referensi: <?=h($co['gateway_ref'])?><?php if (!empty($co['payment_type'])): ?> · <?=h($co['payment_type'])?><?php endif; ?></p><?php endif; ?>
+        <?php if ($snapReady): ?>
+          <p class="small muted" style="margin:12px 0">Klik tombol di bawah untuk memilih metode bayar di jendela Midtrans. Ini mode sandbox, tidak ada uang sungguhan.</p>
+          <button class="btn btn--block" type="button" id="pay-button">Bayar sekarang</button>
+          <form method="post" id="check-form" style="margin-top:8px"><?=csrf_field()?><input type="hidden" name="action" value="check_payment"><input type="hidden" name="checkout_id" value="<?=$id?>"><input type="hidden" name="back_route" value="payment"><button class="btn btn--ghost btn--block" type="submit">Cek status pembayaran</button></form>
+        <?php elseif ($open): ?>
+          <div class="notice notice--warn" style="margin:14px 0">Pembayaran Midtrans belum berhasil dibuat. Periksa koneksi internet, lalu coba lagi.</div>
+          <form method="post"><?=csrf_field()?><input type="hidden" name="action" value="payment_retry"><input type="hidden" name="checkout_id" value="<?=$id?>"><input type="hidden" name="back_route" value="payment"><button class="btn btn--block" type="submit">Coba lagi</button></form>
+        <?php elseif ($co['status']==='paid'): ?>
+          <a class="btn btn--block" style="margin-top:12px" href="<?=h(route_url('success',['id'=>$id]))?>">Lihat pesanan</a>
+        <?php elseif ($co['payment_status']==='paid'): ?>
+          <div class="notice notice--warn" style="margin:14px 0">Pembayaran sudah diterima, tetapi barang sudah tidak tersedia. Dana akan direfund.</div>
+          <a class="btn" href="<?=h(route_url('orders'))?>">Lihat pesanan saya</a>
+        <?php else: ?>
+          <div class="notice notice--warn" style="margin:14px 0">Batas waktu pembayaran telah berakhir. Silakan checkout ulang.</div>
+          <a class="btn" href="<?=h(route_url('cart'))?>">Kembali ke keranjang</a>
+        <?php endif; ?>
+      </div>
+    <?php else: ?>
+      <div class="panel__h"><h3>Instruksi pembayaran sandbox</h3><?=pill($co['status'])?></div><div class="panel__b"><p>Metode: <b><?=h($co['method_name'])?></b></p><div class="notice notice--sky" style="margin:14px 0"><div><small>Nomor pembayaran virtual demo</small><h2 class="h2" style="margin:8px 0"><?=h($co['va_number'])?></h2><p class="small muted">Referensi: <?=h($co['gateway_ref'])?></p></div></div><div class="sum sum--total"><span>Total pembayaran</span><b><?=money($co['grand_total'])?></b></div><p class="small muted" style="margin:12px 0">Ini simulasi pembayaran; tidak ada transaksi uang sungguhan. Tekan tombol di bawah untuk menandai pembayaran berhasil.</p><?php if($open): ?><form method="post"><?=csrf_field()?><input type="hidden" name="action" value="pay_sandbox"><input type="hidden" name="checkout_id" value="<?=$id?>"><input type="hidden" name="back_route" value="payment"><button class="btn btn--block" type="submit">Saya sudah bayar (simulasi)</button></form><?php elseif($co['status']==='paid'): ?><a class="btn btn--block" href="<?=h(route_url('success',['id'=>$id]))?>">Lihat pesanan</a><?php else: ?><div class="notice notice--warn">Batas waktu pembayaran telah berakhir. Silakan checkout ulang.</div><a class="btn" href="<?=h(route_url('cart'))?>">Kembali ke keranjang</a><?php endif; ?></div>
+    <?php endif; ?>
+    </section><aside class="panel"><div class="panel__h"><h3>Pesanan per toko</h3></div><div class="panel__b"><?php foreach($orders as $o): ?><div class="section-line" style="padding-top:0"><b><?=h($o['order_number'])?></b><div class="small muted"><?=h($o['courier_name'])?></div><div class="row between" style="margin-top:6px"><span><?=pill($o['status'])?></span><b><?=money($o['total'])?></b></div></div><?php endforeach; ?></div></aside></div></main>
+    <?php if ($snapReady): ?>
+    <script src="<?=h(midtrans_urls()['snap_js'])?>" data-client-key="<?=h(payment_config()['client_key'])?>"></script>
+    <script>
+    (() => {
+      const token = <?=json_encode((string)$co['snap_token'], JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT)?>;
+      const checkForm = document.getElementById('check-form');
+      document.getElementById('pay-button').addEventListener('click', () => {
+        window.snap.pay(token, {
+          // Hasil pop-up tidak dipercaya: server menanyakan status ke Midtrans lewat tombol "Cek status".
+          onSuccess: () => checkForm.submit(),
+          onPending: () => window.location.reload(),
+          onError: () => alert('Pembayaran gagal. Silakan coba lagi.'),
+          onClose: () => {}
+        });
+      });
+    })();
+    </script>
+    <?php endif; ?>
+    <?php customer_end();
 }
+
 function render_success(): void {
     $u=require_login(); $id=max(1,(int)($_GET['id']??0)); $q=db()->prepare('SELECT * FROM checkouts WHERE id=? AND buyer_id=?');$q->execute([$id,(int)$u['id']]);$co=$q->fetch();
     customer_start('Pembayaran berhasil'); ?>

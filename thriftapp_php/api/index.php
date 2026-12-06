@@ -212,6 +212,20 @@ try {
         ]);
     }
 
+    // Webhook Midtrans: dipanggil server Midtrans, jadi tanpa login dan tanpa CSRF.
+    // Keaslian dicek lewat signature_key di dalam payment_handle_notification().
+    if ($method === 'POST' && $routePath === '/payments/midtrans/notify') {
+        if (payment_mode() !== 'midtrans') api_fail(409, 'MIDTRANS_DISABLED', 'Mode pembayaran Midtrans tidak aktif.');
+        try {
+            $result = payment_handle_notification(api_body());
+        } catch (PaymentForbidden $e) {
+            api_fail(403, 'SIGNATURE_INVALID', 'Signature tidak valid.');
+        } catch (PaymentBadRequest $e) {
+            api_fail(400, 'BAD_NOTIFICATION', $e->getMessage());
+        }
+        api_ok(['state' => $result['state'], 'message' => $result['message']]);
+    }
+
     if ($method === 'GET' && $routePath === '/products') api_products();
     if ($method === 'GET' && $routePath === '/cart') api_cart();
 

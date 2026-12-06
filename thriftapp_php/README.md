@@ -65,3 +65,12 @@ Proyek ini menyediakan endpoint JSON di folder `api/` dan katalog dinamis berbas
 Panduan endpoint, contoh response, urutan uji Postman, dan kriteria selesai tersedia pada `docs/API_Panduan_Pengujian.md`. Koleksi Postman tersedia di `docs/ThriftApp_API.postman_collection.json`.
 
 Untuk instalasi baru, salin `config/config.example.php` menjadi `config/config.php`, lalu sesuaikan kredensial MySQL lokal.
+
+## Pembayaran Midtrans (opsional)
+
+Secara bawaan pembayaran masih simulasi. Untuk memakai Midtrans Snap (sandbox), ikuti `docs/PAYMENT_MIDTRANS.md`.
+Kunci Midtrans hanya boleh ada di `config/config.php` lokal dan tidak boleh di-commit. File itu sudah dilacak git, jadi periksa `git diff --cached --name-only` sebelum commit (lihat docs/PAYMENT_MIDTRANS.md bagian Keamanan).
+
+| Method | Endpoint | Keterangan |
+| --- | --- | --- |
+| POST | `/api/payments/midtrans/notify` | Webhook Midtrans. Tanpa login. Keaslian dicek lewat `signature_key` |
