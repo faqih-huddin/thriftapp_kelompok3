@@ -1,0 +1,14 @@
+# Local database credentials
+/config/config.php
+
+# User uploads (keep directory protection files)
+/uploads/products/*
+/uploads/evidence/*
+!/uploads/products/.gitkeep
+!/uploads/evidence/.gitkeep
+
+# Editor / OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
